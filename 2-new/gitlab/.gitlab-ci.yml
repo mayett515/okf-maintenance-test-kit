@@ -1,0 +1,31 @@
+# Two jobs for a repository with an OKF bundle. Copy them into your .gitlab-ci.yml.
+# They need tool/okf/ from this kit in the repository (see README.md, step 3).
+# Status: both script blocks were run locally in the images below. Not run on a GitLab instance.
+
+variables:
+  OKF_BUNDLE: "okf"   # ADAPT: folder of your OKF bundle
+
+stages:
+  - test
+
+# Fails when a concept cites a file that no longer exists, when a stale_after date has
+# passed, or when required frontmatter is missing.
+#   --optional-key=resource  the bundle does not carry a `resource` key in every concept
+#   --check-blob-urls        sources are GitHub/GitLab file links, not relative paths
+# Remove a flag when your bundle does not need it.
+okf-validate:
+  stage: test
+  image: dart:stable
+  script:
+    - cd tool/okf && dart pub get && cd ../..
+    - dart run tool/okf/validate.dart "$OKF_BUNDLE" --optional-key=resource --check-blob-urls
+
+# Runs the diagram checker's own tests, then parses every Mermaid diagram in the bundle.
+okf-mermaid:
+  stage: test
+  image: node:22-slim
+  script:
+    - cd tool/okf
+    - npm ci
+    - npm test
+    - node check_mermaid.mjs "../../$OKF_BUNDLE"

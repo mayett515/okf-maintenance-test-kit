@@ -1,0 +1,15 @@
+{
+  "name": "okf-mermaid-check",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Parses every mermaid diagram under knowledge/ and docs/ with mermaid itself, which the Dart validator cannot do.",
+  "type": "module",
+  "scripts": {
+    "check": "node check_mermaid.mjs ../../knowledge ../../docs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "jsdom": "29.1.1",
+    "mermaid": "12.2.0"
+  }
+}

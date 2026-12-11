@@ -1,0 +1,373 @@
+--- 1-in-use/tool/okf/okf_validator.dart
++++ 2-new/validator-okf-0.3/tool/okf/okf_validator.dart
+@@ -104,6 +104,147 @@
+ 
+ /// The OKF version this validator understands.
+ const okfVersion = '0.2';
++
++// ---- TRIAL: OKF 0.3 extension ----------------------------------------------
++
++/// Versions this trial copy accepts. A bundle that declares 0.2 is checked
++/// exactly as before; the 0.3 rules apply only to a bundle that declares 0.3.
++const supportedOkfVersions = {'0.2', '0.3'};
++
++/// The version the bundle under validation declares. Set by [validateBundle];
++/// the rules that differ between 0.2 and 0.3 read it.
++var _bundleVersion = okfVersion;
++
++/// §8.1 (v0.3): bundle metadata the root index.md may carry besides
++/// `okf_version`. Extension keys (`x-...`) are allowed as well.
++const _rootIndexMetadataKeysV03 = {'title', 'description', 'license'};
++
++/// The `okf_version` a bundle declares in its root index.md, or [okfVersion]
++/// when it declares none, an unsupported one, or the index cannot be parsed
++/// (the index check reports those cases).
++String declaredOkfVersion(Map<String, String> files) {
++  final index = files['index.md'];
++  if (index == null) return okfVersion;
++  final yaml = splitDocument(index).frontmatterYaml;
++  if (yaml == null) return okfVersion;
++  try {
++    final parsed = loadYaml(yaml);
++    if (parsed is YamlMap && parsed['okf_version'] != null) {
++      final declared = parsed['okf_version'].toString();
++      if (supportedOkfVersions.contains(declared)) return declared;
++    }
++  } on YamlException {
++    // Reported by the index check.
++  }
++  return okfVersion;
++}
++
++/// §5 (v0.3): a timestamp is a date-time with an offset, or a date only, which
++/// means the start of that day in UTC. Returns null for anything else.
++DateTime? _parseTimestampV03(Object? value) {
++  if (value is DateTime) return value.toUtc();
++  if (value is! String) return null;
++  if (_isRealIsoDate(value)) return _parseIsoDate(value);
++  if (_isRealIsoDateTime(value)) return DateTime.parse(value).toUtc();
++  return null;
++}
++
++/// §5.5 (v0.3): a concept is stale when `now >= stale_after`.
++List<OkfIssue> _validateStaleAfterV03(
++  String path,
++  Object staleAfter,
++  DateTime? today,
++) {
++  final instant = _parseTimestampV03(staleAfter);
++  if (instant == null) {
++    return [
++      OkfIssue(
++        severity: _houseRule,
++        path: path,
++        message:
++            '`stale_after` must be a `YYYY-MM-DD` date or a date-time with an '
++            'offset, got `$staleAfter` (§5, §5.5)',
++      ),
++    ];
++  }
++  if (today == null) return const [];
++  final now = today.toUtc();
++  if (!now.isBefore(instant)) {
++    return [
++      OkfIssue(
++        severity: _houseRule,
++        path: path,
++        message:
++            '`stale_after` passed on $staleAfter; re-read this concept against '
++            'the code and either confirm it or rewrite it (§5.5)',
++      ),
++    ];
++  }
++  final daysLeft = instant.difference(now).inDays;
++  if (daysLeft > staleWarningWindowDays) return const [];
++  return [
++    OkfIssue(
++      severity: Severity.warning,
++      path: path,
++      message:
++          '`stale_after` is $staleAfter — $daysLeft day(s) away; schedule the '
++          're-read before it becomes an error (§5.5)',
++    ),
++  ];
++}
++
++/// TRIAL: house keys the caller declares optional for this run, for a bundle
++/// whose conventions do not ask for them (for example `resource`). Empty by
++/// default, so nothing changes unless a caller opts in.
++var _optionalHouseKeys = const <String>{};
++
++/// TRIAL: a link to a file on a code forge. GitHub writes
++/// `/<owner>/<repo>/blob/<ref>/<path>`, GitLab `/<group>/<project>/-/blob/<ref>/<path>`.
++/// The ref is taken as one path segment: a commit, a tag, or a branch name
++/// without a slash.
++final _blobUrlPattern = RegExp(
++  r'^https?://[^/]+/.+?/(?:-/)?blob/[^/]+/([^?#]+)',
++);
++
++/// TRIAL: the repository path a forge blob URL names, URL-decoded and
++/// normalised, or null when [url] is not such a URL. A path that climbs out of
++/// the repository comes back starting with `..`.
++String? repoPathOfBlobUrl(String url) {
++  final match = _blobUrlPattern.firstMatch(url);
++  if (match == null) return null;
++  String decoded;
++  try {
++    decoded = Uri.decodeComponent(match.group(1)!);
++  } on ArgumentError {
++    decoded = match.group(1)!;
++  }
++  return _normalizeRelative('', decoded);
++}
++
++/// TRIAL: every `sources[].resource` that is a URL. [_resourceTargets] leaves
++/// these out because they are not paths.
++Iterable<String> _sourceUrls(String? frontmatterYaml) sync* {
++  if (frontmatterYaml == null) return;
++  final Object? parsed;
++  try {
++    parsed = loadYaml(frontmatterYaml);
++  } on YamlException {
++    return;
++  }
++  if (parsed is! YamlMap) return;
++  final sources = parsed['sources'];
++  if (sources is! YamlList) return;
++  for (final entry in sources) {
++    if (entry is! YamlMap) continue;
++    final resource = entry['resource'];
++    if (resource is String &&
++        (resource.startsWith('http://') || resource.startsWith('https://'))) {
++      yield resource;
++    }
++  }
++}
++
++// ---- end of TRIAL block ----------------------------------------------------
+ 
+ /// Frontmatter keys every concept must carry.
+ ///
+@@ -450,8 +591,11 @@
+ OkfValidationResult validateBundle(
+   Map<String, String> files, {
+   DateTime? today,
++  Set<String> optionalHouseKeys = const {}, // TRIAL
+ }) {
+   final issues = <OkfIssue>[];
++  _bundleVersion = declaredOkfVersion(files); // TRIAL: 0.3
++  _optionalHouseKeys = optionalHouseKeys; // TRIAL
+   final markdownPaths = files.keys.where((p) => p.endsWith('.md')).toList()
+     ..sort();
+   final knownPaths = files.keys.toSet();
+@@ -498,6 +642,20 @@
+   final issues = <OkfIssue>[];
+   final document = splitDocument(content);
+ 
++  if (document.frontmatterYaml == null && _bundleVersion == '0.3') {
++    // TRIAL: §3.2 and §11.1 (v0.3): a .md file without frontmatter is not a
++    // concept and does not make the bundle non-conformant. Validators warn.
++    return [
++      OkfIssue(
++        severity: Severity.warning,
++        path: path,
++        line: 1,
++        message:
++            'no YAML frontmatter block, so this file is not a concept and is '
++            'not checked (§3.2)',
++      ),
++    ];
++  }
+   if (document.frontmatterYaml == null) {
+     // §11.1: every non-reserved .md file must carry parseable frontmatter.
+     return [
+@@ -558,6 +716,10 @@
+   }
+ 
+   for (final key in _requiredHouseKeys) {
++    // TRIAL: a key the caller declared optional is checked only when present.
++    if (_optionalHouseKeys.contains(key) && !frontmatter.containsKey(key)) {
++      continue;
++    }
+     if (!frontmatter.containsKey(key)) {
+       issues.add(
+         OkfIssue(
+@@ -808,6 +970,9 @@
+ ) {
+   final staleAfter = frontmatter['stale_after'];
+   if (staleAfter == null) return const [];
++  if (_bundleVersion == '0.3') {
++    return _validateStaleAfterV03(path, staleAfter as Object, today); // TRIAL
++  }
+   if (!_isIsoDate(staleAfter)) {
+     return [
+       OkfIssue(
+@@ -942,7 +1107,11 @@
+       );
+     }
+     final lastModified = entry['last_modified'];
+-    if (lastModified != null && !_isIsoDate(lastModified)) {
++    // TRIAL: v0.3 also allows a date-time with an offset (§5).
++    final lastModifiedOk = _bundleVersion == '0.3'
++        ? _parseTimestampV03(lastModified) != null
++        : _isIsoDate(lastModified);
++    if (lastModified != null && !lastModifiedOk) {
+       issues.add(
+         OkfIssue(
+           severity: _houseRule,
+@@ -1102,7 +1271,16 @@
+           ),
+         );
+       } else {
+-        final extraKeys = parsed.keys.where((k) => k != 'okf_version').toList();
++        // TRIAL: §8.1 (v0.3) allows bundle metadata and extension keys.
++        final allowsMetadata = parsed['okf_version']?.toString() == '0.3';
++        final extraKeys = parsed.keys.where((k) {
++          if (k == 'okf_version') return false;
++          if (allowsMetadata) {
++            return !(_rootIndexMetadataKeysV03.contains(k) ||
++                k.toString().startsWith('x-'));
++          }
++          return true;
++        }).toList();
+         if (extraKeys.isNotEmpty) {
+           issues.add(
+             OkfIssue(
+@@ -1129,14 +1307,14 @@
+                   'consumers cannot tell which revision to expect (§12)',
+             ),
+           );
+-        } else if (declared.toString() != okfVersion) {
++        } else if (!supportedOkfVersions.contains(declared.toString())) {
+           issues.add(
+             OkfIssue(
+               severity: _houseRule,
+               path: path,
+               message:
+                   'bundle declares okf_version `$declared` but this '
+-                  'validator implements $okfVersion (§12)',
++                  'validator implements ${supportedOkfVersions.join(' and ')} (§12)',
+             ),
+           );
+         }
+@@ -1327,6 +1505,7 @@
+   required Map<String, String> files,
+   required String bundleRoot,
+   required bool Function(String repoRelativePath) repoFileExists,
++  bool checkBlobUrls = false, // TRIAL
+ }) {
+   final issues = <OkfIssue>[];
+   final rootPrefix = bundleRoot.split('/').where((s) => s.isNotEmpty).join('/');
+@@ -1342,6 +1521,41 @@
+       ...linkTargets(document.body),
+       ..._resourceTargets(document.frontmatterYaml),
+     ];
++
++    // TRIAL: with [checkBlobUrls], a forge blob URL in a source or a link is
++    // read as a reference into this repository and must name a path that exists.
++    if (checkBlobUrls) {
++      final urls = <String>{
++        ..._sourceUrls(document.frontmatterYaml),
++        ...linkTargets(document.body).where(
++          (t) => t.startsWith('http://') || t.startsWith('https://'),
++        ),
++      };
++      for (final url in urls) {
++        final repoPath = repoPathOfBlobUrl(url);
++        if (repoPath == null) continue;
++        if (repoPath.startsWith('..')) {
++          issues.add(
++            OkfIssue(
++              severity: Severity.error,
++              path: path,
++              message: 'blob URL `$url` names a path outside the repository',
++            ),
++          );
++          continue;
++        }
++        if (repoFileExists(repoPath.isEmpty ? '.' : repoPath)) continue;
++        issues.add(
++          OkfIssue(
++            severity: Severity.error,
++            path: path,
++            message:
++                'blob URL `$url` points at `$repoPath`, which does not exist '
++                'in the repository; the concept has drifted from the code',
++          ),
++        );
++      }
++    }
+ 
+     for (final target in targets) {
+       if (target.startsWith('http://') ||
+--- 1-in-use/tool/okf/validate.dart
++++ 2-new/validator-okf-0.3/tool/okf/validate.dart
+@@ -30,7 +30,10 @@
+ /// then never looked at, so a near-miss like `--warnings-as-error` silently ran
+ /// in non-strict mode and reported a clean bundle that had not been checked
+ /// strictly at all.
+-const _knownFlags = {'--warnings-as-errors'};
++const _knownFlags = {'--warnings-as-errors', '--check-blob-urls'}; // TRIAL: second flag
++
++/// TRIAL: `--optional-key=<name>` may be given more than once.
++const _optionalKeyPrefix = '--optional-key=';
+ 
+ const _usage = '''
+ Validates the OKF knowledge bundle.
+@@ -39,6 +42,9 @@
+ 
+   bundle-dir             Defaults to `knowledge`.
+   --warnings-as-errors   Exit non-zero on warnings too.
++  --optional-key=<name>  TRIAL. Do not require this house key (repeatable).
++  --check-blob-urls      TRIAL. Read forge blob URLs as references into this
++                         repository and fail when the path does not exist.
+ 
+ Exits 0 when the bundle is conformant, 1 otherwise.''';
+ 
+@@ -49,8 +55,17 @@
+   }
+   final positional = args.where((a) => !a.startsWith('--')).toList();
+   final unknown = args.where(
+-    (a) => a.startsWith('--') && !_knownFlags.contains(a),
++    (a) =>
++        a.startsWith('--') &&
++        !_knownFlags.contains(a) &&
++        !a.startsWith(_optionalKeyPrefix),
+   );
++  final optionalKeys = args
++      .where((a) => a.startsWith(_optionalKeyPrefix))
++      .map((a) => a.substring(_optionalKeyPrefix.length))
++      .where((k) => k.isNotEmpty)
++      .toSet();
++  final checkBlobUrls = args.contains('--check-blob-urls');
+   if (unknown.isNotEmpty) {
+     stderr.writeln(
+       'error: unknown flag(s) ${unknown.join(', ')}; supported: '
+@@ -81,12 +96,17 @@
+         : '';
+   }
+ 
+-  final result = validateBundle(files, today: DateTime.now());
++  final result = validateBundle(
++    files,
++    today: DateTime.now(),
++    optionalHouseKeys: optionalKeys,
++  );
+   final repoIssues = validateRepoReferences(
+     files: files,
+     bundleRoot: bundleRoot,
+     repoFileExists: (path) =>
+         File(path).existsSync() || Directory(path).existsSync(),
++    checkBlobUrls: checkBlobUrls,
+   );
+ 
+   final issues = [...result.issues, ...repoIssues]
+@@ -100,7 +120,7 @@
+   stdout
+     ..writeln()
+     ..writeln(
+-      'OKF $okfVersion: checked ${result.conceptCount} concepts in '
++      'OKF ${declaredOkfVersion(files)}: checked ${result.conceptCount} concepts in '
+       '$bundleRoot/ — $errorCount error(s), $warningCount warning(s)',
+     );
+ 
