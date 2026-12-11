@@ -108,7 +108,7 @@ locally in the same images, but never on a GitLab instance, so this is the part 
 
 ## What would help us
 
-- Your OKF version, and how your concepts cite code (relative path, link, something else).
+- How your concepts cite code (relative path, link, something else).
 - The last lines of the validator's and the diagram check's output.
 - Whether Claude invoked the skill on its own, and what it changed.
 - Anything that did not work in GitLab.
